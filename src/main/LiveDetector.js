@@ -13,6 +13,7 @@ class LiveDetector extends EventEmitter {
     this._failCounts = new Map(); // channel -> consecutive failure count
     this._lastUpdated = new Map(); // channel -> timestamp (ms) of last successful poll
     this._running = false;
+    this._run = 0; // goes up on every stop, so checks from an earlier run can tell they are stale
   }
 
   start() {
@@ -27,6 +28,7 @@ class LiveDetector extends EventEmitter {
 
   stop() {
     this._running = false;
+    this._run++;
     for (const t of this.timers.values()) clearTimeout(t);
     this.timers.clear();
   }
@@ -57,10 +59,14 @@ class LiveDetector extends EventEmitter {
 
   async _tick(channel) {
     if (!this._running) return;
+    // The list can change while a check is in flight. Without this, a late answer
+    // for a removed channel would reopen it and keep polling it.
+    const run = this._run;
     try {
       const res = await this.fetchFn(`https://www.twitch.tv/${channel}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const html = await res.text();
+      if (run !== this._run) return;
       const next = parseLiveState(html);
       const prev = this.state.get(channel);
       // Reset failure count on success
@@ -79,6 +85,7 @@ class LiveDetector extends EventEmitter {
         }
       }
     } catch (e) {
+      if (run !== this._run) return;
       // Only emit 'error' if there are listeners — bare EventEmitter throws on unhandled 'error'
       if (this.listenerCount('error') > 0) {
         this.emit('error', { channel, error: e });

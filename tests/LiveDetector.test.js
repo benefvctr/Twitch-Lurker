@@ -108,4 +108,24 @@ describe('LiveDetector', () => {
     expect(det.getState('foo')).toBe('live');
     det.stop();
   });
+
+  // A check that was already on its way when the list changed must not bring the
+  // removed channel back, or leave it being polled.
+  it('ignores a check still in flight for a channel that was just removed', async () => {
+    let answer;
+    const fetchFn = vi.fn((url) => url.endsWith('/gone')
+      ? new Promise(r => { answer = () => r({ ok: true, text: async () => liveHtml }); })
+      : Promise.resolve({ ok: true, text: async () => offlineHtml }));
+    const det = new LiveDetector(['gone', 'foo'], { intervalSec: 1, jitterSec: 0, fetchFn });
+    const online = vi.fn();
+    det.on('online', online);
+    det.start();
+    await vi.advanceTimersByTimeAsync(50);
+    det.setChannels(['foo']);
+    answer();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(online).not.toHaveBeenCalled();
+    expect(fetchFn.mock.calls.filter(([u]) => u.endsWith('/gone')).length).toBe(1);
+    det.stop();
+  });
 });

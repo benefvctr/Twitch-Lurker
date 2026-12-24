@@ -391,7 +391,7 @@ class Coordinator extends EventEmitter {
     this._tabRetries.set(channel, retries + 1);
   }
 
-  setChannels(channels) {
+  async setChannels(channels) {
     this.configStore.write({ channels });
     // BUG 7: use lowercase keys consistently in internal maps
     const newSet = new Set(channels.map(c => c.toLowerCase()));
@@ -403,7 +403,13 @@ class Coordinator extends EventEmitter {
     }
     if (this.detector) this.detector.setChannels([...newSet]);
     // BUG 7: pass lowercase names to BrowserController
-    if (this.browser) this.browser.setWatchedChannels([...newSet]);
+    if (this.browser) {
+      this.browser.setWatchedChannels([...newSet]);
+      // The detector no longer polls removed channels, so no 'offline' will ever
+      // close their tabs.
+      const removed = this.browser.openChannels().filter(ch => !newSet.has(ch));
+      await Promise.all(removed.map(ch => this.browser.closeChannel(ch)));
+    }
     this.emit('status-changed');
   }
 
