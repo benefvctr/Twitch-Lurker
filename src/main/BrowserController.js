@@ -3,6 +3,7 @@ const { execFile } = require('child_process');
 const { EventEmitter } = require('events');
 const Logger = require('./Logger.js');
 const { reapLurkerFirefox } = require('./firefoxReaper.js');
+const { seedPlayerPrefs } = require('./playerPrefs.js');
 
 // Explicit launch timeout. Normal launches complete in ~2-4s (see the
 // elapsedMs logging below); v0.2.7 raised this to 300000ms for diagnostics, but
@@ -34,6 +35,9 @@ class BrowserController extends EventEmitter {
     this.watchedChannels = new Set();
     this._watchdogTimer = null;
     this.watchdogIntervalMs = 30000;
+    // How long a player may stand still before its tab is reopened. Long enough to
+    // sit out buffering and an ad break.
+    this.stallLimitMs = 3 * 60 * 1000;
     this._lurkerPid = null;
   }
 
@@ -108,12 +112,7 @@ foreach ($pid_ in $lurkerPids) {
     // Twitch's player JS reads this on init and picks the right quality with no
     // UI interaction needed. Avoids the historic problem of clicking the wrong
     // element in the quality submenu (e.g. landing on "Gift a Sub").
-    await this.context.addInitScript(() => {
-      try {
-        localStorage.setItem('video-quality', '{"default":"160p30"}');
-        localStorage.setItem('video-muted', '{"default":false}');
-      } catch { /* private/storage disabled — fine */ }
-    });
+    await this.context.addInitScript(seedPlayerPrefs);
     this.context.on('close', () => {
       this._contextClosing = true;
       if (!this._stopping) this.emit('crashed');
@@ -164,7 +163,7 @@ foreach ($pid_ in $lurkerPids) {
 
   getPid() {
     // browser().process() doesn't exist on persistent contexts.
-    // Coordinator uses _lookupLurkerPid via Win32_Process instead.
+    // Coordinator uses _lookupLurkerPids via Win32_Process instead.
     return null;
   }
 
@@ -391,10 +390,21 @@ foreach ($pid_ in $lurkerPids) {
             this.emit('tab-died', channel);
             continue;
           }
-          const ok = await page.evaluate(() => !!document.querySelector('video'));
-          if (!ok) {
-            this.emit('tab-stalled', channel);
+          if (page._lurkerOpening) continue; // openChannel has its own timeouts
+          // Sum over every <video>: an ad plays in its own element while the
+          // stream's stands still, and that still counts as playing.
+          const time = await page.evaluate(() => {
+            const videos = [...document.querySelectorAll('video')];
+            return videos.length ? videos.reduce((sum, v) => sum + v.currentTime, 0) : null;
+          });
+          if (time !== null && time !== page._lurkerPlayTime) {
+            page._lurkerPlayTime = time;
+            page._lurkerLastProgress = Date.now();
+            continue;
+          }
+          if (time === null || Date.now() - page._lurkerLastProgress >= this.stallLimitMs) {
             await this.closeChannel(channel);
+            this.emit('tab-stalled', channel);
           }
         } catch (e) {
           this.emit('tab-died', channel);

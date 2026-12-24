@@ -32,9 +32,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      # Populates %LOCALAPPDATA%\ms-playwright\firefox-1511, which the prebuild
+      # Populates %LOCALAPPDATA%\ms-playwright\firefox-1589, which the prebuild
       # junction (scripts/link-playwright.js) and electron-builder.yml bundle as
-      # an extraResource. The firefox build number is pinned via playwright@1.59.1.
+      # an extraResource. The firefox build number is pinned via playwright@1.66.1.
       - name: Install Playwright Firefox
         run: npx playwright install firefox
 

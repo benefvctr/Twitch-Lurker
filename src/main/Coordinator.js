@@ -132,6 +132,15 @@ class Coordinator extends EventEmitter {
         this._scheduleTabRetry(channel);
       });
 
+      // The watchdog closed a tab whose player froze or vanished. The detector still
+      // says live, so it won't fire 'online' again: reopen it from here.
+      this.browser.on('tab-stalled', (channel) => {
+        Logger.warn({ msg: 'Player stalled; reopening tab', channel });
+        this.lastErrors.set(channel, 'Player stalled; reopening');
+        this.emit('status-changed');
+        this._scheduleTabRetry(channel);
+      });
+
       // #11: Handle gated (subscriber-only / login required) tabs
       this.browser.on('tab-skipped', ({ channel, reason }) => {
         this.lastErrors.set(channel, reason === 'gated' ? 'GATED' : reason);
@@ -147,11 +156,11 @@ class Coordinator extends EventEmitter {
       await this.browser.start();
       this.browser.startWatchdog();
 
-      // Resolve PID via Win32_Process (BrowserController.getPid returns null on persistent contexts)
-      const pid = this._lookupLurkerPid(lurkerPath);
-      if (pid) {
-        this.browser.setLurkerPid(pid);
-        try { await this.muter.start(pid); }
+      // Resolve PIDs via Win32_Process (BrowserController.getPid returns null on persistent contexts)
+      const pids = this._lookupLurkerPids();
+      if (pids.length > 0) {
+        this.browser.setLurkerPid(pids[0]);
+        try { await this.muter.start(pids); }
         catch (e) { this.emit('warning', { msg: 'Audio mute failed', error: e.message }); }
       } else {
         this.emit('warning', { msg: 'Could not find lurker Firefox PID for audio mute' });
@@ -398,7 +407,9 @@ class Coordinator extends EventEmitter {
     this.emit('status-changed');
   }
 
-  _lookupLurkerPid(profilePath) {
+  // Every lurker Firefox process that carries the profile path: the launcher and the
+  // real browser. Returning only the first one muted the silent launcher.
+  _lookupLurkerPids() {
     try {
       // Filter Firefox processes by command-line containing the lurker profile path.
       // Use a path fragment that's unlikely to collide (e.g. 'twitch-lurker').
@@ -406,12 +417,12 @@ class Coordinator extends EventEmitter {
       // its own PowerShell process (whose command line contains the marker text)
       // and can return that PID instead of Firefox's, breaking audio mute.
       const out = execSync(
-        `powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name = 'firefox.exe'\\" | Where-Object { $_.CommandLine -like '*twitch-lurker*firefox-profile*' } | Select-Object -First 1 -ExpandProperty ProcessId"`,
+        `powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name = 'firefox.exe'\\" | Where-Object { $_.CommandLine -like '*twitch-lurker*firefox-profile*' } | Select-Object -ExpandProperty ProcessId"`,
         { encoding: 'utf8', timeout: 5000 }
-      ).trim();
-      return out ? parseInt(out, 10) : null;
+      );
+      return out.split(/\s+/).filter(Boolean).map(Number);
     } catch {
-      return null;
+      return [];
     }
   }
 

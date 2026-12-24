@@ -5,6 +5,13 @@ const Logger = require('./Logger.js');
 const TOLERATED_UNLINK_CODES = ['EBUSY', 'EPERM', 'ENOENT'];
 // Lock files that block a fresh launchPersistentContext if left behind.
 const LOCK_FILES = ['parent.lock', 'lock', '.parentlock'];
+// Top-level profile entries the clone leaves out.
+// - storage*: per-site storage, whose format is locked to the Firefox version. The
+//   user's Firefox updates itself past our bundled one, and an older Firefox can't
+//   open the newer format: localStorage throws on every page and Twitch never
+//   builds a player. The Twitch login lives in cookies.sqlite, so it still carries.
+// - cache2: disk cache, only slows the clone down.
+const SKIP_TOP_LEVEL = new Set(['storage', 'storage.sqlite', 'storage.sqlite-wal', 'storage.sqlite-shm', 'cache2']);
 
 function _sleep(ms) {
   return new Promise(r => setTimeout(r, ms));
@@ -69,7 +76,7 @@ class ProfileCloner {
       }
     }
     if (!this.exists()) {
-      this._copyDir(this.sourcePath, this.destPath);
+      this._copyDir(this.sourcePath, this.destPath, SKIP_TOP_LEVEL);
       cloned = true;
     }
     this._clearTransient();
@@ -92,15 +99,19 @@ class ProfileCloner {
       'user_pref("media.block-autoplay-until-in-foreground", false);',
       'user_pref("dom.audiochannel.mediaControl", false);',
       'user_pref("media.autoplay.default", 0);',
-      'user_pref("media.autoplay.blocking_policy", 0);'
+      'user_pref("media.autoplay.blocking_policy", 0);',
+      // Silence at the source. The mixer mute (AudioMuter) can only land once a sound
+      // has started; Twitch still sees an unmuted player at full volume.
+      'user_pref("media.volume_scale", "0.0");'
     ];
     fs.writeFileSync(userJs, lines.join('\n') + '\n');
   }
 
   // Recursive copy that skips locked/busy files (Firefox may hold DB files open)
-  _copyDir(src, dest) {
+  _copyDir(src, dest, skip = null) {
     fs.mkdirSync(dest, { recursive: true });
     for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+      if (skip?.has(entry.name)) continue;
       const srcPath = path.join(src, entry.name);
       const destPath = path.join(dest, entry.name);
       if (entry.isDirectory()) {

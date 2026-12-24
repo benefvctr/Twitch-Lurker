@@ -28,7 +28,7 @@ Either way, Windows SmartScreen will warn that the app is unsigned — click **M
 - **Stream loading:** Playwright launches Firefox with a clone of your profile, opens a tab per live channel, dismisses the mature-content gate, sets quality to lowest available, ensures the player is unmuted.
 - **Audio:** the Firefox process's Windows audio session is muted via [NirCmd](https://www.nirsoft.net/utils/nircmd.html), so video keeps playing (Twitch counts watch-time) but your house stays quiet.
 - **Raid handling:** if a stream raids out, the tab is auto-rebound to the new channel if it's on your watchlist, otherwise closed.
-- **Health watchdog:** a 30s interval reopens any tabs that crashed.
+- **Health watchdog:** a 30s check reopens any tab that crashed or whose video has been frozen for 3 minutes.
 
 ## Caveats
 

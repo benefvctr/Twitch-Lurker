@@ -19,8 +19,8 @@ extraResources:
     to: bin
     filter:
       - "nircmd.exe"
-  - from: ms-playwright/firefox-1511
-    to: ms-playwright/firefox-1511
+  - from: ms-playwright/firefox-1589
+    to: ms-playwright/firefox-1589
     filter:
       - "**/*"
 win:
